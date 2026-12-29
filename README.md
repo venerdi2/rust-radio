@@ -30,7 +30,7 @@ sudo apt install rustc cargo mpv libdbus-1-dev pkg-config \
 
 1. Clone the repository and compile both binaries in release mode:
    ```bash
-   git clone https://github.com
+   git clone https://github.com/venerdi2/rust-radio.git
    cd rust-radio
    cargo build --release
    ```
