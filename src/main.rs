@@ -1,10 +1,13 @@
+mod audio;
+
+use audio::{AudioPlayer, MPV_SOCK_PATH};
 use ksni::{menu::*, Tray, TrayService};
 use rust_radio::{init_environment, AppPaths, Group, Lang, LastPlayed};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
-    process::{Child, Command},
+    process::Command,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -17,16 +20,14 @@ struct RadioTray {
     current_track: Arc<Mutex<Option<String>>>,
     notifications: Arc<Mutex<bool>>,
     last_played: Option<LastPlayed>,
-    player: Arc<Mutex<Option<Child>>>,
+    player: Arc<Mutex<Option<AudioPlayer>>>,
 }
 
 impl RadioTray {
     fn stop(&mut self) {
-        if let Some(mut child) = self.player.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(mut p) = self.player.lock().unwrap().take() {
+            p.stop();
         }
-        let _ = fs::remove_file("/tmp/rust-radio.sock");
         self.current_station = None;
         *self.current_track.lock().unwrap() = None;
     }
@@ -34,17 +35,8 @@ impl RadioTray {
     fn play(&mut self, name: &str, url: &str) {
         self.stop();
 
-        let sock_path = "/tmp/rust-radio.sock";
-        if let Ok(child) = Command::new("mpv")
-            .args([
-                "--no-video",
-                "--quiet",
-                &format!("--input-ipc-server={sock_path}"),
-                url,
-            ])
-            .spawn()
-        {
-            *self.player.lock().unwrap() = Some(child);
+        if let Some(p) = AudioPlayer::play(url, Arc::clone(&self.current_track)) {
+            *self.player.lock().unwrap() = Some(p);
             self.current_station = Some(name.to_string());
 
             let lp = LastPlayed {
@@ -167,7 +159,11 @@ impl Tray for RadioTray {
             StandardItem {
                 label: self.lang.manage_app.clone(),
                 activate: Box::new(|_| {
-                    let _ = Command::new("rust-radio-editor").spawn();
+                    std::thread::spawn(|| {
+                        if let Ok(mut child) = Command::new("rust-radio-editor").spawn() {
+                            let _ = child.wait();
+                        }
+                    });
                 }),
                 ..Default::default()
             }
@@ -193,6 +189,39 @@ impl Tray for RadioTray {
             }
             .into(),
         );
+        
+        items.push(
+            SubMenu {
+                label: self.lang.about.clone(),
+                submenu: vec![
+                    StandardItem {
+                        label: format!("RustRadio v{}", env!("CARGO_PKG_VERSION")),
+                        enabled: false,
+                        ..Default::default()
+                    }
+                    .into(),
+                    StandardItem {
+                        label: "https://github.com/venerdi2/rust-radio".into(),
+                        activate: Box::new(|_| {
+                            std::thread::spawn(|| {
+                                if let Ok(mut child) = Command::new("xdg-open")
+                                    .arg("https://github.com/venerdi2/rust-radio")
+                                    .spawn()
+                                {
+                                    let _ = child.wait();
+                                }
+                            });
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                ],
+                ..Default::default()
+            }
+            .into(),
+        );
+
+
 
         items.push(
             StandardItem {
@@ -225,6 +254,7 @@ fn main() {
 
     let track_arc = Arc::new(Mutex::new(None));
     let notify_arc = Arc::new(Mutex::new(cfg.notifications));
+    let player_arc = Arc::new(Mutex::new(None));
 
     let mut app = RadioTray {
         paths,
@@ -234,7 +264,7 @@ fn main() {
         current_track: Arc::clone(&track_arc),
         notifications: Arc::clone(&notify_arc),
         last_played: last_played.clone(),
-        player: Arc::new(Mutex::new(None)),
+        player: Arc::clone(&player_arc),
     };
 
     if cfg.auto_play {
@@ -248,12 +278,25 @@ fn main() {
 
     let track_state = Arc::clone(&track_arc);
     let notify_flag = Arc::clone(&notify_arc);
+    let player_state = Arc::clone(&player_arc);
 
     std::thread::spawn(move || {
         let mut last_title = String::new();
         loop {
-            std::thread::sleep(Duration::from_secs(3));
-            if let Ok(mut stream) = UnixStream::connect("/tmp/rust-radio.sock") {
+            std::thread::sleep(Duration::from_secs(2));
+
+            let is_playing = player_state.lock().unwrap().is_some();
+            if !is_playing {
+                if !last_title.is_empty() {
+                    last_title.clear();
+                    *track_state.lock().unwrap() = None;
+                    handle.update(|_| {});
+                }
+                continue;
+            }
+
+            // 1. Se è attivo mpv, interroga il socket IPC per aggiornare track_state
+            if let Ok(mut stream) = UnixStream::connect(MPV_SOCK_PATH) {
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let _ = stream.write_all(b"{\"command\": [\"get_property\", \"media-title\"]}\n");
                 let mut line = String::new();
@@ -261,30 +304,33 @@ fn main() {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
                         if let Some(title) = val["data"].as_str() {
                             let clean = title.trim();
-                            if !clean.is_empty() && !clean.starts_with("http") && clean != last_title {
-                                last_title = clean.to_string();
+                            if !clean.is_empty() && !clean.starts_with("http") {
                                 *track_state.lock().unwrap() = Some(clean.to_string());
-                                handle.update(|_| {});
-
-                                if *notify_flag.lock().unwrap() {
-                                    if let Err(e) = notify_rust::Notification::new()
-                                        .appname("RustRadio")
-                                        .summary("RustRadio")
-                                        .body(clean)
-                                        .icon("rust-radio")
-                                        .show()
-                                    {
-                                        eprintln!("Errore notifica DBus: {e}");
-                                    }
-                                }
                             }
                         }
                     }
                 }
-            } else if !last_title.is_empty() {
-                last_title.clear();
-                *track_state.lock().unwrap() = None;
-                handle.update(|_| {});
+            }
+
+            // 2. Controlla se il brano è cambiato (sia da motore Nativo ICY che da mpv)
+            let current = track_state.lock().unwrap().clone();
+            if let Some(title) = current {
+                if title != last_title {
+                    last_title = title.clone();
+                    handle.update(|_| {});
+
+                    if *notify_flag.lock().unwrap() {
+                        if let Err(e) = notify_rust::Notification::new()
+                            .appname("RustRadio")
+                            .summary("RustRadio")
+                            .body(&title)
+                            .icon("rust-radio")
+                            .show()
+                        {
+                            eprintln!("Errore notifica DBus: {e}");
+                        }
+                    }
+                }
             }
         }
     });

@@ -54,6 +54,8 @@ pub struct Lang {
     pub reload: String,
     pub stop: String,
     pub quit: String,
+    #[serde(default = "default_about")]
+    pub about: String,
     // Editor & Settings
     pub editor_title: String,
     pub save: String,
@@ -70,6 +72,10 @@ pub struct Lang {
     pub bookmarks_file_label: String,
     pub browse_btn: String,
     pub notifications_label: String,
+}
+
+fn default_about() -> String {
+    "About".to_string()
 }
 
 impl Default for Lang {
@@ -98,6 +104,7 @@ impl Default for Lang {
             bookmarks_file_label: "Bookmarks JSON:".into(),
             browse_btn: "Browse...".into(),
             notifications_label: "Desktop notifications on track change".into(),
+            about: "About".into(),
         }
     }
 }
@@ -128,6 +135,7 @@ impl Lang {
             bookmarks_file_label: "File Segnalibri (JSON):".into(),
             browse_btn: "Sfoglia...".into(),
             notifications_label: "Notifiche desktop al cambio brano".into(),
+            about: "Informazioni".into(),
         }
     }
 }

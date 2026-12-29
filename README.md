@@ -2,13 +2,14 @@
 
 A lightweight, native Linux system tray Internet radio player written in Rust, accompanied by a built-in graphical station & settings editor (`rust-radio-editor`).
 
-Inspired by RadioTray / Radiotray-NG, **RustRadio** avoids heavy GUI toolkits and deprecated AppIndicator libraries in the background process by communicating directly over DBus (`StatusNotifierItem`) and delegating audio stream decoding and metadata extraction to `mpv`.
+Inspired by RadioTray and Radiotray-NG, RustRadio communicates directly over DBus (StatusNotifierItem) and features a hybrid audio engine: it natively decodes direct HTTP streams (MP3, AAC, OGG, FLAC) and M3U or PLS playlists in pure Rust (rodio and symphonia), falling back to a lightweight mpv instance only for HLS (M3U8) or complex streams.
 
 ## Features
 
-- **Minimal Footprint:** Single native tray binary using ~10–15 MB of RAM.
+- **Ultra-Minimal Footprint:** Single native tray binary using ~8–10 MB of RAM even during playback thanks to the built-in Rust audio engine.
+- **Hybrid Audio Engine and Live Metadata:** Parses ICY stream metadata (StreamTitle) natively in real time for tray updates and desktop notifications (notify-rust), with automatic fallback to mpv for HLS streams.
+- **Localized About Menu:** Includes a translatable About submenu displaying the app version and source repository link.
 - **No Deprecated GTK/AppIndicator Warnings:** Uses native DBus StatusNotifierItem (`ksni`).
-- **Live Track Metadata & Desktop Notifications:** Queries `mpv` via JSON IPC to display the currently playing track in the tray menu and optionally send desktop notifications (`notify-rust`).
 - **Built-in GUI Editor & Settings (`rust-radio-editor`):** Built with `egui` featuring embedded SVG icons, native file picker (`rfd`), drag-free reordering, live stream testing, and integrated settings.
 - **Resume & Auto-Play:** Remembers the last played station (`state.toml`) for one-click resume or optional auto-play on startup.
 - **External Localization:** Automatically detects system language and generates editable `.toml` translation files without recompiling.
@@ -16,14 +17,16 @@ Inspired by RadioTray / Radiotray-NG, **RustRadio** avoids heavy GUI toolkits an
 
 ## Requirements
 
+- None required for standard streams (MP3, AAC, OGG, FLAC, M3U, PLS). mpv (optional): Recommended as an automatic fallback for HLS (M3U8) or unsupported streams.
+
 ### Runtime
 - **`mpv`** (required for audio playback and track metadata)
 - A desktop environment supporting StatusNotifierItem / AppIndicator (KDE, XFCE, Cinnamon, MATE, or GNOME with the *AppIndicator and KStatusNotifierItem Support* extension).
 
 ### Build Dependencies (Debian / Ubuntu)
 ```bash
-sudo apt install rustc cargo mpv libdbus-1-dev pkg-config \
-  libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+sudo apt install rustc cargo libdbus-1-dev pkg-config \
+  libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libasound2-dev
 ```
 
 ## Build & Installation
@@ -108,6 +111,7 @@ To add a new language (for example, Spanish `es` or French `fr`):
    reload = "Recargar marcadores"
    stop = "Detener"
    quit = "Salir"
+   about = "About"
    # ... translate the remaining editor keys ...
    ```
    *(Note: If any key is omitted, RustRadio safely falls back to the English default string).*
