@@ -24,32 +24,51 @@ pub enum AudioPlayer {
 
 impl AudioPlayer {
         /// Avvia lo stream risolvendo eventuali playlist .m3u/.pls e tentando il motore nativo
+        pub fn is_alive(&mut self) -> bool {
+            match self {
+              AudioPlayer::Native { worker, .. } => {
+                  worker.as_ref().map_or(false, |h| !h.is_finished())
+              }
+              AudioPlayer::Mpv(child) => matches!(child.try_wait(), Ok(None)),
+            }
+        }
     pub fn play(url: &str, current_track: Arc<Mutex<Option<String>>>) -> Option<Self> {
         let lower_url = url.to_lowercase();
         let path_part = lower_url.split('?').next().unwrap_or("");
 
-        // Solo gli stream HLS (.m3u8) vanno direttamente su mpv
-        if path_part.ends_with(".m3u8") {
-            return Self::start_mpv(url);
-        }
-
-        // Se è una playlist .m3u o .pls, estrae l'URL reale dello stream audio
+        // Risolviamo subito le playlist .m3u o .pls per scoprire il vero formato audio
         let resolved_url = if path_part.ends_with(".m3u") || path_part.ends_with(".pls") {
-            Self::resolve_playlist(url).unwrap_or_else(|| url.to_string())
+            match Self::resolve_playlist(url) {
+                Some(u) => u,
+                None => {
+                    Self::notify_error("Unable to read playlist or stream offline.");
+                    return None;
+                }
+            }
         } else {
             url.to_string()
         };
 
-        // Prova prima con il motore nativo Rust
+        let resolved_lower = resolved_url.to_lowercase();
+        let resolved_path = resolved_lower.split('?').next().unwrap_or("");
+
+        // Gli stream HLS (.m3u8) o AAC grezzi vanno direttamente su mpv per massima compatibilità
+        if resolved_path.ends_with(".m3u8")
+            || resolved_path.ends_with(".aac")
+            || resolved_path.ends_with(".aacp")
+        {
+            return Self::start_mpv(&resolved_url);
+        }
+
+        // Prova prima con il motore nativo Rust (MP3, OGG, FLAC)
         if let Some(native) = Self::try_native(&resolved_url, Arc::clone(&current_track)) {
             return Some(native);
         }
 
-        // Fallback su mpv snellito per HLS, .asx o codec non supportati
+        // Fallback su mpv snellito
         Self::start_mpv(&resolved_url)
     }
 
-    /// Scarica una playlist .m3u o .pls e restituisce il primo URL http(s) trovato
     fn resolve_playlist(url: &str) -> Option<String> {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(5))
@@ -58,7 +77,7 @@ impl AudioPlayer {
 
         let resp = agent
             .get(url)
-            .set("User-Agent", "RustRadio/1.0")
+            .set("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
             .call()
             .ok()?;
 
@@ -69,15 +88,17 @@ impl AudioPlayer {
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            // Formato .m3u: la riga inizia direttamente con http:// o https://
+            // Formato .m3u: URL diretto
             if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
                 return Some(trimmed.to_string());
             }
-            // Formato .pls: File1=http://...
-            if let Some(rest) = trimmed.strip_prefix("File1=") {
-                let candidate = rest.trim();
-                if candidate.starts_with("http://") || candidate.starts_with("https://") {
-                    return Some(candidate.to_string());
+            // Formato .pls: File1=http://... (case-insensitive)
+            if trimmed.to_lowercase().starts_with("file1=") {
+                if let Some((_, candidate)) = trimmed.split_once('=') {
+                    let url_clean = candidate.trim();
+                    if url_clean.starts_with("http://") || url_clean.starts_with("https://") {
+                        return Some(url_clean.to_string());
+                    }
                 }
             }
         }
@@ -111,7 +132,7 @@ impl AudioPlayer {
         let resp = agent
             .get(url)
             .set("Icy-MetaData", "1")
-            .set("User-Agent", "RustRadio/1.0")
+            .set("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
             .call()
             .ok()?;
 
@@ -123,11 +144,10 @@ impl AudioPlayer {
         // Verifica se il formato è uno stream diretto gestibile da Symphonia
         let supported = content_type.contains("audio/mpeg")
             || content_type.contains("audio/mp3")
-            || content_type.contains("audio/aac")
-            || content_type.contains("audio/aacp")
             || content_type.contains("audio/ogg")
             || content_type.contains("application/ogg")
             || content_type.contains("audio/flac");
+
 
         if !supported {
             return None;
@@ -187,14 +207,15 @@ impl AudioPlayer {
     }
 
     /// Avvia mpv con configurazione minimale a basso consumo di RAM
-    fn start_mpv(url: &str) -> Option<Self> {
+        fn start_mpv(url: &str) -> Option<Self> {
         let _ = fs::remove_file(MPV_SOCK_PATH);
-        let child = Command::new("mpv")
+        match Command::new("mpv")
             .args([
                 "--no-video",
                 "--no-config",
                 "--load-scripts=no",
                 "--audio-display=no",
+                "--user-agent=VLC/3.0.20 LibVLC/3.0.20",
                 "--demuxer-max-bytes=512KiB",
                 "--demuxer-max-back-bytes=128KiB",
                 "--quiet",
@@ -202,10 +223,28 @@ impl AudioPlayer {
                 url,
             ])
             .spawn()
-            .ok()?;
-
-        Some(AudioPlayer::Mpv(child))
+        {
+            Ok(child) => Some(AudioPlayer::Mpv(child)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                Self::notify_error("This stream format requires 'mpv' installed on your system.");
+                None
+            }
+            Err(_) => {
+                Self::notify_error("Playback failed: unable to start stream.");
+                None
+            }
+        }
     }
+
+    pub fn notify_error(msg: &str) {
+        let _ = notify_rust::Notification::new()
+            .appname("RustRadio")
+            .summary("RustRadio")
+            .body(msg)
+            .icon("rust-radio")
+            .show();
+    }
+
 }
 
 impl Drop for AudioPlayer {

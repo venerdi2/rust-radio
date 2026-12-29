@@ -280,18 +280,33 @@ fn main() {
     let notify_flag = Arc::clone(&notify_arc);
     let player_state = Arc::clone(&player_arc);
 
-    std::thread::spawn(move || {
+        std::thread::spawn(move || {
         let mut last_title = String::new();
         loop {
             std::thread::sleep(Duration::from_secs(2));
 
-            let is_playing = player_state.lock().unwrap().is_some();
-            if !is_playing {
+            let still_alive = {
+                let mut guard = player_state.lock().unwrap();
+                match guard.as_mut() {
+                    Some(p) => {
+                        if p.is_alive() {
+                            true
+                        } else {
+                            *guard = None;
+                            AudioPlayer::notify_error("Stream failed or disconnected.");
+                            false
+                        }
+                    }
+                    None => false,
+                }
+            };
+
+            if !still_alive {
                 if !last_title.is_empty() {
                     last_title.clear();
                     *track_state.lock().unwrap() = None;
-                    handle.update(|_| {});
                 }
+                handle.update(|_| {});
                 continue;
             }
 
