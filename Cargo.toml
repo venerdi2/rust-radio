@@ -1,10 +1,11 @@
 [package]
 name = "rust-radio"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
-description = "Lightweight Linux system tray Internet radio player with built-in GUI bookmark & settings editor"
+authors = ["Demetrio Mendozzi"]
+repository = "https://github.com/venerdi2/rust-radio"
+description = "Lightweight Rust Linux system tray Internet radio player"
 license = "GPL-3.0-or-later"
-repository = "https://github.com"
 
 [dependencies]
 ksni = "0.2"
@@ -15,8 +16,39 @@ eframe = { version = "0.29", features = ["persistence"] }
 egui_extras = { version = "0.29", features = ["svg"] }
 rfd = "0.15"
 notify-rust = "4"
-
-# Motore audio nativo leggero (sincrono)
 ureq = "2.10"
 rodio = { version = "0.19", default-features = false, features = ["symphonia-mp3", "symphonia-aac", "symphonia-vorbis", "symphonia-flac"] }
+arboard = "3"
+
+[package.metadata.deb]
+maintainer = "Demetrio Mendozzi"
+copyright = "2026, Demetrio Mendozzi"
+license-file = ["LICENSE", "0"]
+revision = ""
+extended-description = """
+RustRadio is a lightweight native Linux system tray Internet radio player
+written in Rust, featuring a built-in GUI editor and settings manager.
+
+Key features:
+ * Hybrid audio engine: native playback (~8 MB RAM) with automatic mpv fallback
+ * Built-in Radio-Browser online station search and quick group assignment
+ * Per-app volume control via tray mouse wheel or menu presets
+ * Recent tracks history in the tray menu with one-click clipboard copy
+ * Full RadioTray-NG bookmarks.json compatibility and multi-language support"""
+depends = "$auto, libgtk-3-0 | libgtk-4-1"
+recommends = "mpv"
+section = "sound"
+priority = "optional"
+assets = [
+    ["target/release/rust-radio", "usr/bin/", "755"],
+    ["target/release/rust-radio-editor", "usr/bin/", "755"],
+    ["assets/rust-radio.desktop", "usr/share/applications/", "644"],
+    ["assets/rust-radio-editor.desktop", "usr/share/applications/", "644"],
+    ["assets/io.github.venerdi2.rust-radio.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["assets/rust-radio.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["assets/rust-radio-editor.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["assets/rust-radio-tray.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["assets/rust-radio-tray-play.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["lang/*.toml", "usr/share/rust-radio/lang/", "644"],
+]
 

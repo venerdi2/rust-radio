@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RustRadio Editor
+Comment=Stations and settings editor for RustRadio
+Exec=/usr/bin/rust-radio-editor
+Icon=rust-radio-editor
+Terminal=false
+NoDisplay=true
+Categories=AudioVideo;Audio;
+StartupWMClass=rust-radio-editor
+

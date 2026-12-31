@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RustRadio
+Exec=/usr/bin/rust-radio
+Icon=rust-radio
+Categories=AudioVideo;Audio;Player;
+

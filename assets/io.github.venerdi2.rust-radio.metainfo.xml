@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.venerdi2.rust-radio</id>
+  <name>RustRadio</name>
+  <summary>Lightweight Linux system tray Internet radio player</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      RustRadio is a lightweight native Linux system tray Internet radio player
+      written in Rust, featuring a built-in GUI editor and settings manager.
+    </p>
+    <ul>
+      <li>Hybrid audio engine: native playback (~8 MB RAM) with automatic mpv fallback</li>
+      <li>Built-in Radio-Browser online station search and quick group assignment</li>
+      <li>Per-app volume control via tray mouse wheel or menu presets</li>
+      <li>Recent tracks history in the tray menu with one-click clipboard copy</li>
+      <li>Full RadioTray-NG bookmarks.json compatibility and multi-language support</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">rust-radio.desktop</launchable>
+  <url type="homepage">https://github.com</url>
+  <releases>
+    <release version="1.2.1" date="2026-12-31">
+      <description>
+        <p>Added per-app volume control, recent tracks history with one-click clipboard copy, and modular translations.</p>
+      </description>
+    </release>
+  </releases>
+</component>
+

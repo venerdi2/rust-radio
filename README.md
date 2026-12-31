@@ -10,7 +10,7 @@ Inspired by RadioTray and Radiotray-NG, RustRadio communicates directly over DBu
 - **Hybrid Audio Engine and Live Metadata:** Parses ICY stream metadata (StreamTitle) natively in real time for tray updates and desktop notifications (notify-rust), with automatic fallback to mpv for HLS streams.
 - **Localized About Menu:** Includes a translatable About submenu displaying the app version and source repository link.
 - **No Deprecated GTK/AppIndicator Warnings:** Uses native DBus StatusNotifierItem (`ksni`).
-- **Built-in GUI Editor & Settings (`rust-radio-editor`):** Built with `egui` featuring embedded SVG icons, native file picker (`rfd`), drag-free reordering, live stream testing, and integrated settings.
+- **Built-in GUI Editor & Settings (`rust-radio-editor`):** Built with `egui` featuring embedded SVG icons, integrated **Radio-Browser** online station search (with Native vs. `mpv` compatibility badges and quick group assignment), native file picker (`rfd`), drag-free reordering, live stream testing, and integrated settings.
 - **Resume & Auto-Play:** Remembers the last played station (`state.toml`) for one-click resume or optional auto-play on startup.
 - **External Localization:** Automatically detects system language and generates editable `.toml` translation files without recompiling.
 - **Radiotray-NG Compatible:** Automatically migrates existing `~/.config/radiotray-ng/bookmarks.json` on first run.
@@ -20,13 +20,23 @@ Inspired by RadioTray and Radiotray-NG, RustRadio communicates directly over DBu
 - None required for standard streams (MP3, AAC, OGG, FLAC, M3U, PLS). mpv (optional): Recommended as an automatic fallback for HLS (M3U8) or unsupported streams.
 
 ### Runtime
-- **`mpv`** (required for audio playback and track metadata)
+
+- **`mpv`** (optional, recommended for HLS/M3U8 streams and live testing in the editor)
 - A desktop environment supporting StatusNotifierItem / AppIndicator (KDE, XFCE, Cinnamon, MATE, or GNOME with the *AppIndicator and KStatusNotifierItem Support* extension).
 
 ### Build Dependencies (Debian / Ubuntu)
+
 ```bash
 sudo apt install rustc cargo libdbus-1-dev pkg-config \
   libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libasound2-dev
+```
+
+### Debian / Ubuntu (`.deb` package)
+
+Download the latest `rust-radio_1.2.0_*.deb` from the [Releases](https://github.com/venerdi2/rust-radio) page (or build it yourself with `cargo install cargo-deb && cargo deb`) and install it:
+
+```bash
+sudo apt install ./target/debian/rust-radio_*.deb
 ```
 
 ## Build & Installation
@@ -91,34 +101,17 @@ On first launch, RustRadio creates `~/.config/rust-radio/` containing:
 - **`bookmarks.json`**: Stores your station groups and stream URLs.
 - **`state.toml`**: Automatically tracks the last played station for quick resume.
 
-## Adding Translations (Localization)
+## Adding Translations
 
-RustRadio supports external `.toml` translation files without requiring recompilation. On first run, `en.toml` (English) and `it.toml` (Italian) are automatically generated inside `~/.config/rust-radio/lang/`.
+RustRadio loads built-in translations from `/usr/share/rust-radio/lang/` (installed by the `.deb` package) and user overrides or custom languages from `~/.config/rust-radio/lang/`. Any missing keys in a translation file automatically fall back to English.
 
-To add a new language (for example, Spanish `es` or French `fr`):
+To add a new language (e.g., Spanish `es.toml`):
 
-1. Copy the English template to a new file named after the two-letter ISO language code:
-   ```bash
-   cp ~/.config/rust-radio/lang/en.toml ~/.config/rust-radio/lang/es.toml
-   ```
-2. Open `es.toml` in any text editor and translate the string values on the right side of the `=` sign (keep the key names on the left unchanged):
-   ```toml
-   listening = "Escuchando"
-   stopped = "RustRadio (Detenido)"
-   no_station = "Ninguna emisora activa"
-   resume = "Reanudar"
-   manage_app = "Emisoras y Configuración..."
-   reload = "Recargar marcadores"
-   stop = "Detener"
-   quit = "Salir"
-   about = "About"
-   # ... translate the remaining editor keys ...
-   ```
-   *(Note: If any key is omitted, RustRadio safely falls back to the English default string).*
-3. Open **Stations & Settings...** from the tray menu, select `es` from the **Language** dropdown (or keep `"auto"` if your system `LANG` already matches), and click **Save all**.
-4. Click **Reload bookmarks** in the tray menu to apply the new language to the tray icon immediately.
+1. Copy `/usr/share/rust-radio/lang/en.toml` (or `lang/en.toml` from this repository) to `~/.config/rust-radio/lang/es.toml`.
+2. Translate the values on the right side of the `=` sign.
+3. Open **Stations & Settings...** -> **Language** and select `es` (or set `language = "es"` in `~/.config/rust-radio/config.toml`).
 
-*(Feel free to submit a Pull Request with your `.toml` translation file to include it in the project!)*
+Contributions of new `lang/*.toml` files via Pull Request are very welcome!
 
 ## License
 

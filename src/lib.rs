@@ -1,8 +1,11 @@
+pub mod audio;
+
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Station {
@@ -36,10 +39,26 @@ impl Default for Config {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+fn default_volume() -> u32 {
+    80
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct LastPlayed {
     pub name: String,
     pub url: String,
+    #[serde(default = "default_volume")]
+    pub volume: u32,
+}
+
+impl Default for LastPlayed {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            url: String::new(),
+            volume: 80,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -54,8 +73,10 @@ pub struct Lang {
     pub reload: String,
     pub stop: String,
     pub quit: String,
-    #[serde(default = "default_about")]
     pub about: String,
+    pub volume_label: String,
+    pub copied_to_clipboard: String,
+
     // Editor & Settings
     pub editor_title: String,
     pub save: String,
@@ -72,10 +93,23 @@ pub struct Lang {
     pub bookmarks_file_label: String,
     pub browse_btn: String,
     pub notifications_label: String,
-}
 
-fn default_about() -> String {
-    "About".to_string()
+    // Tooltips
+    pub tip_move_up: String,
+    pub tip_move_down: String,
+    pub tip_delete_group: String,
+    pub tip_delete_station: String,
+    pub tip_test_stream: String,
+
+    // Radio-Browser
+    pub rb_search_hint: String,
+    pub rb_search_btn: String,
+    pub rb_searching: String,
+    pub rb_empty_hint: String,
+    pub rb_tip_add_selected: String,
+    pub rb_tip_choose_group: String,
+    pub rb_status_added: String,
+    pub rb_native_badge: String,
 }
 
 impl Default for Lang {
@@ -89,6 +123,7 @@ impl Default for Lang {
             reload: "Reload bookmarks".into(),
             stop: "Stop".into(),
             quit: "Quit".into(),
+            about: "About".into(),
             editor_title: "RustRadio - Stations & Settings".into(),
             save: "Save all".into(),
             new_group: "New Group".into(),
@@ -100,42 +135,25 @@ impl Default for Lang {
             status_saved: "Saved! Click 'Reload bookmarks' in the tray.".into(),
             settings_header: "Settings".into(),
             language_label: "Language:".into(),
+            volume_label: "Volume".into(),
             autoplay_label: "Auto-play last station on startup".into(),
             bookmarks_file_label: "Bookmarks JSON:".into(),
             browse_btn: "Browse...".into(),
             notifications_label: "Desktop notifications on track change".into(),
-            about: "About".into(),
-        }
-    }
-}
-
-impl Lang {
-    pub fn italian() -> Self {
-        Self {
-            listening: "In ascolto".into(),
-            stopped: "RustRadio (Fermo)".into(),
-            no_station: "Nessuna radio attiva".into(),
-            resume: "Riprendi".into(),
-            manage_app: "Stazioni e Impostazioni...".into(),
-            reload: "Ricarica segnalibri".into(),
-            stop: "Stop".into(),
-            quit: "Esci".into(),
-            editor_title: "RustRadio - Stazioni e Impostazioni".into(),
-            save: "Salva tutto".into(),
-            new_group: "Nuovo Gruppo".into(),
-            groups_header: "Gruppi".into(),
-            group_name: "Nome Gruppo:".into(),
-            add_station: "Aggiungi Stazione".into(),
-            select_group_hint: "Seleziona o crea un gruppo a sinistra.".into(),
-            status_ready: "Pronto.".into(),
-            status_saved: "Salvato! Premi 'Ricarica segnalibri' nella tray.".into(),
-            settings_header: "Impostazioni".into(),
-            language_label: "Lingua:".into(),
-            autoplay_label: "Avvia automaticamente l'ultima radio".into(),
-            bookmarks_file_label: "File Segnalibri (JSON):".into(),
-            browse_btn: "Sfoglia...".into(),
-            notifications_label: "Notifiche desktop al cambio brano".into(),
-            about: "Informazioni".into(),
+            tip_move_up: "Move up".into(),
+            tip_move_down: "Move down".into(),
+            tip_delete_group: "Delete group".into(),
+            tip_delete_station: "Delete station".into(),
+            tip_test_stream: "Test stream with mpv".into(),
+            rb_search_hint: "Search station...".into(),
+            rb_search_btn: "Search".into(),
+            rb_searching: "Searching...".into(),
+            rb_empty_hint: "Type a station name and press Search.\n[• Native] = ~8 MB RAM engine\n[mpv] = fallback player".into(),
+            rb_tip_add_selected: "Add to selected group".into(),
+            rb_tip_choose_group: "Choose group".into(),
+            rb_status_added: "Added '{station}' to '{group}'".into(),
+            rb_native_badge: "Native".into(),
+            copied_to_clipboard: "Track info copied to clipboard".into(),
         }
     }
 }
@@ -162,14 +180,18 @@ pub fn save_config(config_file: &Path, cfg: &Config) -> Result<(), String> {
     fs::write(config_file, format!("{header}{toml_str}")).map_err(|e| e.to_string())
 }
 
-pub fn available_languages(lang_dir: &Path) -> Vec<String> {
-    let mut langs = vec!["auto".to_string()];
-    if let Ok(entries) = fs::read_dir(lang_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("toml") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    langs.push(stem.to_string());
+const SYSTEM_LANG_DIR: &str = "/usr/share/rust-radio/lang";
+
+pub fn available_languages(user_lang_dir: &Path) -> Vec<String> {
+    let mut langs = vec!["auto".to_string(), "en".to_string()];
+    for dir in [Path::new(SYSTEM_LANG_DIR), user_lang_dir] {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|s| s.to_str()) == Some("toml") {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        langs.push(stem.to_string());
+                    }
                 }
             }
         }
@@ -188,16 +210,12 @@ pub fn init_environment() -> (AppPaths, Config, Lang) {
 
     let _ = fs::create_dir_all(&lang_dir);
 
-    let en_file = lang_dir.join("en.toml");
-    if !en_file.exists() {
+    // Crea en.toml nella cartella utente solo se non esiste né in /usr/share né in ~/.config
+    let user_en = lang_dir.join("en.toml");
+    let sys_en = Path::new(SYSTEM_LANG_DIR).join("en.toml");
+    if !user_en.exists() && !sys_en.exists() {
         if let Ok(s) = toml::to_string_pretty(&Lang::default()) {
-            let _ = fs::write(&en_file, s);
-        }
-    }
-    let it_file = lang_dir.join("it.toml");
-    if !it_file.exists() {
-        if let Ok(s) = toml::to_string_pretty(&Lang::italian()) {
-            let _ = fs::write(&it_file, s);
+            let _ = fs::write(&user_en, s);
         }
     }
 
@@ -236,7 +254,12 @@ pub fn init_environment() -> (AppPaths, Config, Lang) {
         cfg.language.to_lowercase()
     };
 
-    let lang = fs::read_to_string(lang_dir.join(format!("{code}.toml")))
+    // Cerca prima nella cartella utente (~/.config/rust-radio/lang), poi in quella di sistema (/usr/share/rust-radio/lang)
+    let user_lang_file = lang_dir.join(format!("{code}.toml"));
+    let sys_lang_file = Path::new(SYSTEM_LANG_DIR).join(format!("{code}.toml"));
+
+    let lang = fs::read_to_string(&user_lang_file)
+        .or_else(|_| fs::read_to_string(&sys_lang_file))
         .ok()
         .and_then(|s| toml::from_str::<Lang>(&s).ok())
         .unwrap_or_default();

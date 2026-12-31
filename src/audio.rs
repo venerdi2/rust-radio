@@ -1,10 +1,11 @@
 use rodio::{Decoder, OutputStream, Sink};
 use std::{
     fs,
-    io::{self, BufReader, Read, Seek, SeekFrom},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
+    os::unix::net::UnixStream,
     process::{Child, Command},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
@@ -17,22 +18,26 @@ pub const MPV_SOCK_PATH: &str = "/tmp/rust-radio.sock";
 pub enum AudioPlayer {
     Native {
         stop_flag: Arc<AtomicBool>,
+        volume: Arc<AtomicU32>,
         worker: Option<JoinHandle<()>>,
     },
     Mpv(Child),
 }
 
+
 impl AudioPlayer {
         /// Avvia lo stream risolvendo eventuali playlist .m3u/.pls e tentando il motore nativo
-        pub fn is_alive(&mut self) -> bool {
-            match self {
-              AudioPlayer::Native { worker, .. } => {
-                  worker.as_ref().map_or(false, |h| !h.is_finished())
-              }
-              AudioPlayer::Mpv(child) => matches!(child.try_wait(), Ok(None)),
+    pub fn is_alive(&mut self) -> bool {
+        match self {
+            AudioPlayer::Native { worker, .. } => {
+                worker.as_ref().map_or(false, |h| !h.is_finished())
             }
+             AudioPlayer::Mpv(child) => matches!(child.try_wait(), Ok(None)),
+
         }
-    pub fn play(url: &str, current_track: Arc<Mutex<Option<String>>>) -> Option<Self> {
+    }
+
+    pub fn play(url: &str, current_track: Arc<Mutex<Option<String>>>, volume: u32) -> Option<Self> {
         let lower_url = url.to_lowercase();
         let path_part = lower_url.split('?').next().unwrap_or("");
 
@@ -57,16 +62,32 @@ impl AudioPlayer {
             || resolved_path.ends_with(".aac")
             || resolved_path.ends_with(".aacp")
         {
-            return Self::start_mpv(&resolved_url);
+            return Self::start_mpv(&resolved_url, volume);
         }
 
         // Prova prima con il motore nativo Rust (MP3, OGG, FLAC)
-        if let Some(native) = Self::try_native(&resolved_url, Arc::clone(&current_track)) {
+        if let Some(native) = Self::try_native(&resolved_url, Arc::clone(&current_track), volume) {
             return Some(native);
         }
 
         // Fallback su mpv snellito
-        Self::start_mpv(&resolved_url)
+        Self::start_mpv(&resolved_url, volume)
+    }
+    
+    pub fn set_volume(&mut self, vol: u32) {
+        let clamped = vol.min(100);
+        match self {
+            AudioPlayer::Native { volume, .. } => {
+                volume.store(clamped, Ordering::Relaxed);
+            }
+            AudioPlayer::Mpv(_) => {
+                if let Ok(mut stream) = UnixStream::connect(MPV_SOCK_PATH) {
+                    let cmd = format!("{{\"command\": [\"set_property\", \"volume\", {clamped}]}}\n");
+                    let _ = stream.write_all(cmd.as_bytes());
+                    let _ = stream.flush();
+                }
+            }
+        }
     }
 
     fn resolve_playlist(url: &str) -> Option<String> {
@@ -108,7 +129,7 @@ impl AudioPlayer {
     /// Arresta la riproduzione e libera immediatamente risorse e processi
     pub fn stop(&mut self) {
         match self {
-            AudioPlayer::Native { stop_flag, worker } => {
+            AudioPlayer::Native { stop_flag, worker, .. } => {
                 stop_flag.store(true, Ordering::SeqCst);
                 if let Some(handle) = worker.take() {
                     let _ = handle.join();
@@ -122,8 +143,12 @@ impl AudioPlayer {
         }
     }
 
+
     /// Tenta di aprire lo stream HTTP e riprodurlo con Rodio + Symphonia
-    fn try_native(url: &str, current_track: Arc<Mutex<Option<String>>>) -> Option<Self> {
+    fn try_native(url: &str, current_track: Arc<Mutex<Option<String>>>, initial_vol: u32) -> Option<Self> {
+        let volume = Arc::new(AtomicU32::new(initial_vol.min(100)));
+        let vol_clone = Arc::clone(&volume);
+        
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(5))
             .timeout_read(Duration::from_secs(10))
@@ -184,10 +209,15 @@ impl AudioPlayer {
 
             // Decoder pronto e valido!
             let _ = init_tx.send(true);
+            sink.set_volume(vol_clone.load(Ordering::Relaxed) as f32 / 100.0);
             sink.append(decoder);
 
             while !stop_clone.load(Ordering::SeqCst) && !sink.empty() {
-                thread::sleep(Duration::from_millis(150));
+                let target = vol_clone.load(Ordering::Relaxed) as f32 / 100.0;
+                if (sink.volume() - target).abs() > 0.005 {
+                    sink.set_volume(target);
+                }
+                thread::sleep(Duration::from_millis(100));
             }
             sink.stop();
         });
@@ -195,7 +225,7 @@ impl AudioPlayer {
         // Attende l'esito dell'inizializzazione del decoder (max 5 secondi)
         match init_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(true) => Some(AudioPlayer::Native {
-                stop_flag,
+                stop_flag, volume,
                 worker: Some(worker),
             }),
             _ => {
@@ -207,7 +237,8 @@ impl AudioPlayer {
     }
 
     /// Avvia mpv con configurazione minimale a basso consumo di RAM
-        fn start_mpv(url: &str) -> Option<Self> {
+    fn start_mpv(url: &str, initial_vol: u32) -> Option<Self> {
+        let clamped_vol = initial_vol.min(100);
         let _ = fs::remove_file(MPV_SOCK_PATH);
         match Command::new("mpv")
             .args([
@@ -219,6 +250,7 @@ impl AudioPlayer {
                 "--demuxer-max-bytes=512KiB",
                 "--demuxer-max-back-bytes=128KiB",
                 "--quiet",
+                &format!("--volume={clamped_vol}"),
                 &format!("--input-ipc-server={MPV_SOCK_PATH}"),
                 url,
             ])
